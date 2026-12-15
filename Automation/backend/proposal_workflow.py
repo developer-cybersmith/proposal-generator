@@ -41,6 +41,9 @@ CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 PAYMENT_MODELS = ("milestone_v1", "hybrid_v2", "retainer_v3", "tier_v4")
 
 
+IN_SCOPE_LINE_KEYS = {"network_pt"}      # annexures that get an "In scope: ..." line under Count
+
+
 def clean_text(value: Any, limit: int) -> str:
     """Trim, drop control characters, cap the length. Never raises."""
     if value is None:
@@ -347,6 +350,11 @@ def resolve_plan(draft: dict[str, Any]) -> dict[str, Any]:
             "count_text": proposal_fields.count_line_text([(m["count"], m["count_label"]) for m in members]),
             "frequency": first["frequency"],
         }
+        if key in IN_SCOPE_LINE_KEYS:                      # D-stage4: list what is in scope under the Count line
+            text = ", ".join(t for t in (proposal_fields.in_scope_line_text(m.get("rows") or [])
+                                         for m in members) if t)
+            if text:
+                details[key]["in_scope_text"] = text
         if kind == "custom":
             customs.append({"key": key, "entry": first})
 
@@ -410,13 +418,27 @@ def ai_inputs(draft: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
 
 
 # =============================================================================== web layer
-def create_router(gen):
-    """Build the FastAPI router. *gen* is the css_proposal_generator module."""
+def create_router(gen, convert_mapper=None):
+    """Build the FastAPI router. *gen* is the css_proposal_generator module.
+
+    convert_mapper: the AI mapper for client Excel files that are not our sheet. None = decide from the environment
+    (off unless PROPOSAL_CONVERT_AI_CALL_CAP is above 0 and a key exists). Tests pass a scripted fake."""
+    import asyncio
+    import proposal_convert as pconv
+    import proposal_convert_web as cweb
     router = APIRouter()
     store = DraftStore()
+    conv_store = cweb.ConversionStore()
+    mapper = convert_mapper if convert_mapper is not None else cweb.default_mapper()
     max_bytes = proposal_excel.load_map()["max_file_bytes"]
     ui_file = Path(__file__).resolve().parent / "proposal_excel_ui.html"
     router.draft_store = store  # exposed for tests
+    router.conversion_store = conv_store
+
+    def set_convert_mapper(m) -> None:                              # tests only: swap in a scripted fake
+        nonlocal mapper
+        mapper = m
+    router.set_convert_mapper = set_convert_mapper
 
     def _load(draft_id: str) -> dict[str, Any]:
         draft = store.get(draft_id)
@@ -454,12 +476,71 @@ def create_router(gen):
                                             detail=f"File is larger than {max_bytes // (1024 * 1024)} MB.")
                     fh.write(chunk)
             result = proposal_excel.parse_scoping_workbook(path)
+            converted = None
+            # Our own sheet never reaches the AI. Another format does, but only when the converter is switched on.
+            if (not result.ok and mapper is not None
+                    and result.errors[0].split(":")[0] in cweb.CONVERTIBLE_ERRORS):
+                converted = await asyncio.to_thread(pconv.convert_file, path, mapper)
         finally:
             import shutil
             shutil.rmtree(tmp_dir, ignore_errors=True)          # the workbook is never kept
+        if converted is not None:
+            if converted.cannot_map_file:
+                raise HTTPException(status_code=400, detail=_cannot_map_text(converted))
+            cid = conv_store.create(converted, name)
+            return JSONResponse({"needs_review": True, **cweb.review_view(converted, name, cid)})
         if not result.ok:
             raise HTTPException(status_code=400, detail=_friendly_error(result.errors[0]))
         draft = build_draft(result, name, gen.CATALOG_BY_KEY)
+        draft_id = store.create(draft)
+        return JSONResponse(_view(draft_id, draft))
+
+    # ---- a client's own Excel, converted by AI: review, then confirm ------------------------------------
+    def _conversion(cid: str):
+        found = conv_store.get(cid)
+        if found is None:
+            raise HTTPException(status_code=404, detail="This conversion expired. Please upload the Excel again.")
+        return found
+
+    @router.get("/convert/{cid}")
+    async def get_conversion(cid: str):
+        conv, name = _conversion(cid)
+        return JSONResponse({"needs_review": True, **cweb.review_view(conv, name, cid)})
+
+    @router.delete("/convert/{cid}")
+    async def delete_conversion(cid: str):
+        conv_store.delete(cid)
+        return {"deleted": True}
+
+    @router.post("/convert/{cid}/confirm", dependencies=[Depends(rate_limit("upload"))])
+    async def confirm_conversion(cid: str, payload: dict[str, Any]):
+        """The person checked the quantities: write OUR sheet with them, read it back, and open Preview 1."""
+        conv, name = _conversion(cid)
+        try:
+            so = cweb.parse_sign_off(conv, payload)
+        except cweb.SignOffError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        left = cweb.remaining_blocking(conv, so)
+        if left:
+            raise HTTPException(status_code=400, detail=cweb.blocking_message(left, conv))
+        tmp_dir = tempfile.mkdtemp(prefix="css_converted_")
+        try:
+            written = Path(tmp_dir) / f"{secrets.token_hex(8)}.xlsx"
+            try:
+                cweb.write_confirmed(conv, so, written)
+            except cweb.ConfirmedSheetError as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            result = proposal_excel.parse_scoping_workbook(written)
+        finally:
+            import shutil
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if not result.ok:
+            raise HTTPException(status_code=400, detail=_friendly_error(result.errors[0]))
+        draft = build_draft(result, name, gen.CATALOG_BY_KEY)
+        draft["warnings"] = cweb.draft_notes(conv, so) + draft["warnings"]
+        draft["converted"] = {"from_client_file": True, "checked_rows": sorted(conv.to_check),
+                              "typed_rows": sorted(so.typed)}
+        conv_store.delete(cid)
         draft_id = store.create(draft)
         return JSONResponse(_view(draft_id, draft))
 
@@ -545,6 +626,19 @@ def create_router(gen):
         })
 
     return router
+
+
+def _cannot_map_text(conv) -> str:
+    """The warning when a file cannot be mapped: our fixed sentence, plus a plain reason when we have one."""
+    import proposal_convert_web as cweb
+    code = next(iter(conv.errors.values()), "")
+    reason = {"ai_unavailable": " The AI service did not answer; please try again in a moment.",
+              "ai_answer_invalid": " The AI's answer could not be trusted, so nothing was used."}.get(code)
+    if reason is None and code:
+        reason = " " + _friendly_error(code)
+    elif reason is None and conv.cannot_map_reason:
+        reason = " The file does not hold scope details we can place."
+    return cweb.CANNOT_MAP + (reason or "")
 
 
 def _download_name(client_name: str, kind: str) -> str:

@@ -121,6 +121,7 @@ def apply_count_and_frequency(
     count_text: str | None,
     frequency: str | None,
     default_frequency: str = "One Time",
+    in_scope_text: str | None = None,
 ) -> dict[str, str]:
     """Rewrite or insert the Count / Frequency lines in a cloned annexure block.
 
@@ -164,7 +165,25 @@ def apply_count_and_frequency(
             else:
                 _insert_field_paragraph(elements, count_p, anchor=None)
             outcome["count"] = "inserted"
+    if in_scope_text and count_p is not None and count_p in elements:
+        # "In scope: 17 Core Routers, 25 Managed Switches ..." directly under the Count line
+        elements.insert(elements.index(count_p) + 1, label_value_paragraph("In scope", in_scope_text))
+        outcome["in_scope"] = "inserted"
     return outcome
+
+
+def in_scope_line_text(rows: Iterable[dict]) -> str:
+    """Rows of the scoping matrix with a number above 0 -> '17 Core Routers, 25 Managed Switches (L2/L3)'.
+
+    Only whole numbers above 0 that were counted are listed; the text is the matrix's own row name."""
+    parts = []
+    for r in rows:
+        value = r.get("value")
+        if r.get("status") == "counted" and isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            name = " ".join(str(r.get("category") or "").split())
+            if name:
+                parts.append(f"{int(value)} {name}")
+    return ", ".join(parts)
 
 
 def _insert_field_paragraph(elements: list, new_p, *, anchor) -> None:

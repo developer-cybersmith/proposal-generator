@@ -448,3 +448,9 @@ iframe.preview { width: 100%; height: 78vh; border: 0; background: #fff; display
   iframe.preview { height: 68vh; }
 }
 @media print { .app-bar, .rail, .actions { display: none !important; } body { background: #fff; } }
+
+/* Review of a client's own Excel (converted by AI) */
+.scope-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 18px; margin: 8px 0 4px; }
+#screen-review .rv-qty { width: 7.5em; }
+#screen-review td { vertical-align: top; }
+#screen-review .rv-total { margin: 2px 0 8px; font-weight: 600; }

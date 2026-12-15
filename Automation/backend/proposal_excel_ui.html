@@ -47,8 +47,9 @@
   <section id="screen-upload">
     <div class="card">
       <h2>Upload the filled scoping sheet</h2>
-      <p class="lead">This is the &ldquo;CSS Pre-Engagement Scoping&rdquo; workbook your client or pre-sales team filled in. Nothing is sent anywhere until you press the button.</p>
-      <label for="xlsx">Filled "CSS Pre-Engagement Scoping v2.xlsx" (.xlsx, up to 5 MB)</label>
+      <p class="lead">This is the &ldquo;CSS Pre-Engagement Scoping&rdquo; workbook your client or pre-sales team filled in. Nothing is sent anywhere until you press the button.
+        If the client sent their own Excel instead, upload that: it is converted to our format by AI and you check every quantity before anything is built.</p>
+      <label for="xlsx">Filled "CSS Pre-Engagement Scoping v2.xlsx", or the client's own Excel (.xlsx, up to 5 MB)</label>
       <div class="dropzone">
         <input type="file" id="xlsx" accept=".xlsx" />
         <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
@@ -60,6 +61,31 @@
          The uploaded file is not kept.</p>
       <div style="margin-top:18px"><button id="btnUpload">Upload and review</button></div>
       <p id="uploadStatus" role="status"></p>
+    </div>
+  </section>
+
+  <!-- Review of a client's own Excel (converted by AI) -->
+  <section id="screen-review" class="hidden">
+    <div class="card">
+      <h2>Check the converted quantities</h2>
+      <div class="issues" role="note"><strong>This is not our scoping sheet.</strong> The AI mapped the client's file to our format.
+        Code read and counted every number from the client's file; the AI only chose where to look. The quantities become the price
+        quantities, so please check every one before you continue. Rows marked <b>Please check this quantity</b> need your confirmation.</div>
+      <p class="hint" id="rvFile"></p>
+      <ul id="rvWarn" class="warn"></ul>
+      <div id="rvSections"></div>
+      <div id="rvChoicesBox" class="hidden"><h2 class="sub">Figures that need you to choose a row</h2><div id="rvChoices"></div></div>
+      <div id="rvUnassignedBox" class="hidden"><h2 class="sub">Items not placed in any row</h2><div id="rvUnassigned"></div></div>
+      <h2 class="sub">Annexures in scope</h2>
+      <p class="hint">Switched on from what the file says. Tick any other annexure that should be in the proposal.</p>
+      <div id="rvScope" class="scope-grid"></div>
+      <h2 class="sub">Client details</h2>
+      <p class="hint">Found in the Excel where possible. Anything missing can be typed here or on the next screen.</p>
+      <div id="rvClient" class="row"></div>
+      <div id="rvIssues" class="issues hidden" role="alert"></div>
+      <p id="rvStatus" role="status"></p>
+      <div class="actions"><button class="secondary" id="rvRestart">Start over</button>
+        <button id="rvContinue">Continue to annexures &rarr;</button></div>
     </div>
   </section>
 
@@ -179,6 +205,7 @@
   }
   function setStatus(id, msg, cls) { const el = $(id); el.textContent = msg || ''; el.className = cls || ''; }
   function step(n) {
+    $('screen-review').classList.add('hidden');
     ['screen-upload', 'screen-p1', 'screen-p2', 'screen-p3'].forEach((s, i) => $(s).classList.toggle('hidden', i !== n));
     [0, 1, 2, 3].forEach((i) => $('st' + i).classList.toggle('on', i === n));
   }
@@ -301,8 +328,128 @@
     const [kind, rest] = [w.split(':')[0], w.slice(w.indexOf(':') + 1).trim()];
     return ({ non_numeric_quantity_skipped: 'Skipped a non-numeric quantity: ', negative_quantity_skipped: 'Skipped a negative quantity: ',
       quantity_zero_confirm: 'Nothing above 0 in the Excel for: ', formula_no_cached_value: 'A formula has no saved value (open and re-save the Excel): ',
-      date_not_real_date: 'Date is typed as text: ' }[kind] || (kind + ': ')) + rest;
+      date_not_real_date: 'Date is typed as text: ', ai_converted: '', ai_check: 'Please check this quantity: ' }[kind] ?? (kind + ': ')) + rest;
   }
+
+  // ---------- Review of a client's own Excel (converted by AI) ----------
+  let cid = null, rv = null;
+  const FOUND_NAME = 'client_organization_name';
+  function rowOf(target) { for (const s of rv.sections) for (const r of s.rows) if (r.target === target) return r; return null; }
+  function proposed(target) { const r = rowOf(target); return r && r.status !== 'needs_value' && r.value !== null ? r.value : null; }
+  function reviewPayload() {
+    const quantities = {}, confirmed = [], resolved = [], client = {}, inScope = [];
+    document.querySelectorAll('#screen-review .rv-qty').forEach((i) => {
+      const t = i.dataset.target, v = i.value.trim(); if (v === '') return;
+      if (String(proposed(t)) !== v) quantities[t] = v;
+    });
+    document.querySelectorAll('#screen-review .rv-confirm:checked').forEach((i) => confirmed.push(i.dataset.target));
+    document.querySelectorAll('#screen-review .rv-ack:checked').forEach((i) => resolved.push(i.dataset.key));
+    document.querySelectorAll('#screen-review .rv-client').forEach((i) => { if (i.value.trim()) client[i.dataset.name] = i.value.trim(); });
+    document.querySelectorAll('#screen-review .rv-scope:not(:disabled):checked').forEach((i) => inScope.push(i.dataset.key));
+    return { quantities, confirmed, resolved, client, in_scope: inScope };
+  }
+  // the same rules as the server (which has the last word)
+  function reviewLeft(p) {
+    return rv.blocking.filter((b) => {
+      if (b.code === 'CANNOT_MAP_FILE') return true;
+      if (b.kind === 'quantity') {
+        const row = rowOf(b.target), t = p.quantities[b.target];
+        if (t !== undefined && String(t) !== String(proposed(b.target))) return false;
+        return row && row.status === 'needs_value' ? true : !(p.confirmed.includes(b.target) || p.resolved.includes(b.key));
+      }
+      if (b.kind === 'choice') {
+        const ch = rv.choices.find((c) => c.source === b.target);
+        return !((ch && ch.candidates.some((c) => p.quantities[c.target] !== undefined)) || p.resolved.includes(b.key));
+      }
+      if (b.kind === 'file') return b.code === 'CLIENT_NAME_MISSING' ? !p.client[FOUND_NAME] : !p.resolved.includes(b.key);
+      return true;
+    });
+  }
+  function reviewRefresh() {
+    const p = reviewPayload(), left = reviewLeft(p);
+    document.querySelectorAll('#screen-review .rv-total').forEach((el) => {
+      const nums = [...el.closest('.rv-section').querySelectorAll('.rv-qty')].map((i) => Number(i.value)).filter((n) => n > 0);
+      el.textContent = 'The proposal will show: Count ' + nums.length + ', Quantity ' + nums.reduce((a, b) => a + b, 0);
+    });
+    document.querySelectorAll('#screen-review tr[data-target]').forEach((tr) => {
+      const open = left.some((b) => b.target === tr.dataset.target);
+      tr.classList.toggle('amber', open || tr.dataset.status === 'confirm' && !tr.querySelector('.rv-confirm').checked);
+    });
+    const box = $('rvIssues');
+    box.classList.toggle('hidden', left.length === 0);
+    box.replaceChildren(h('strong', { text: 'Before you can continue:' }), h('ul', {}, left.map((b) => h('li', { text: reviewText(b) }))));
+    $('rvContinue').disabled = left.length > 0;
+  }
+  function reviewText(b) {
+    const row = b.kind === 'quantity' ? rowOf(b.target) : null, name = row ? row.label + ': ' : '';
+    const code = (row && row.codes.find((c) => c.code === b.code)) || null;
+    if (b.kind === 'choice') return b.target + ': choose which of our rows this is (type its number), or tick that it is left out.';
+    if (b.kind === 'file') {
+      const w = rv.warnings.find((x) => x.code === b.code); return w ? w.text : b.code;
+    }
+    return name + (code ? code.text : b.text) + (row && row.status === 'needs_value' ? ' Type the number.' : ' Tick "I checked this" or type the right number.');
+  }
+  function rvRow(r) {
+    const input = h('input', { type: 'number', min: 0, max: 1000000, class: 'rv-qty', 'data-target': r.target, 'aria-label': 'Quantity for ' + r.label,
+      value: r.status === 'needs_value' || r.value === null ? '' : r.value, placeholder: r.status === 'needs_value' ? 'type it' : '', oninput: reviewRefresh });
+    const needsTick = r.status === 'confirm' || r.codes.some((c) => c.blocking);
+    const tick = needsTick && r.status !== 'needs_value'
+      ? h('label', { class: 'checkbox-row' }, h('input', { type: 'checkbox', class: 'rv-confirm', 'data-target': r.target, onchange: reviewRefresh }), ' I checked this') : null;
+    const tr = h('tr', { 'data-target': r.target, 'data-status': r.status });
+    const first = h('td', {}, h('div', { text: r.label }));
+    if (r.client_label) first.append(h('div', { class: 'hint', text: 'Client’s words: ' + r.client_label }));
+    if (r.kinds.length) first.append(h('details', {}, h('summary', { text: 'What is in this number (' + r.kinds.length + ' kinds)' }),
+      h('div', { class: 'breakdown' }, r.kinds.map((k) => h('div', { text: k.name + ': ' + k.count })))));
+    const why = h('td', {});
+    why.append(h('span', { class: 'badge', text: r.status === 'exact' ? 'From the Excel' : r.status === 'confirm' ? 'Please check this quantity' : 'Type the number' }));
+    r.codes.forEach((c) => why.append(h('div', { class: c.blocking ? 'warn' : 'hint', text: c.text })));
+    if (r.raw) why.append(h('div', { class: 'hint', text: 'Client typed: ' + r.raw }));
+    tr.append(first, h('td', {}, input), why, h('td', {}, tick || ''));
+    return tr;
+  }
+  function renderReview(r) {
+    rv = r; cid = r.conversion_id; sessionStorage.setItem('css_conversion', cid);
+    $('rvFile').textContent = 'File: ' + r.filename + ' (converted by AI)';
+    $('rvWarn').replaceChildren(...r.warnings.map((w) => h('li', { text: (w.blocking ? 'Must be resolved: ' : '') + w.text })));
+    $('rvSections').replaceChildren(...r.sections.map((s) => h('div', { class: 'rv-section' },
+      h('h2', { class: 'sub', text: s.label }), h('div', { class: 'rv-total hint' }),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Our row', 'Quantity', 'Why', 'Sign-off'].map((t) => h('th', { text: t })))),
+        h('tbody', {}, s.rows.map(rvRow)))))));
+    $('rvChoicesBox').classList.toggle('hidden', r.choices.length === 0);
+    $('rvChoices').replaceChildren(...r.choices.map((c) => h('div', { class: 'panel' },
+      h('div', { text: c.source + ': ' + c.text + (c.value !== null ? ' Client’s figure: ' + c.value + '.' : '') + (c.numbers ? ' Numbers found: ' + c.numbers.join(', ') + '.' : '') }),
+      h('div', { class: 'row' }, c.candidates.map((k) => h('div', {}, h('label', { text: k.label }),
+        h('input', { type: 'number', min: 0, max: 1000000, class: 'rv-qty', 'data-target': k.target, placeholder: 'type it', oninput: reviewRefresh })))),
+      h('label', { class: 'checkbox-row' }, h('input', { type: 'checkbox', class: 'rv-ack', 'data-key': c.key, onchange: reviewRefresh }), ' Leave this figure out'))));
+    const un = r.unassigned.concat(r.excluded.map((e) => Object.assign({ left_out: true }, e)));
+    $('rvUnassignedBox').classList.toggle('hidden', un.length === 0);
+    $('rvUnassigned').replaceChildren(...(un.length ? [h('ul', {}, un.map((u) => h('li', { text: (u.sheet || '') + ': ' + u.value + ' — ' + u.rows + ' row(s)' + (u.left_out ? ' (left out on purpose)' : '') }))),
+      h('label', { class: 'checkbox-row' }, h('input', { type: 'checkbox', class: 'rv-ack', 'data-key': 'file::UNASSIGNED_VALUES', onchange: reviewRefresh }),
+        ' I checked these: they are in the rows above or do not belong in the proposal')] : []));
+    $('rvScope').replaceChildren(...r.in_scope.map((t) => h('label', { class: 'checkbox-row' },
+      h('input', { type: 'checkbox', class: 'rv-scope', 'data-key': t.key, checked: t.on, disabled: t.on, onchange: reviewRefresh }), ' ' + t.label + (t.on ? ' (found)' : ''))));
+    document.querySelectorAll('#rvScope .rv-scope').forEach((i, k) => { i.checked = r.in_scope[k].on; });
+    $('rvClient').replaceChildren(...r.client.map((f) => h('div', {}, h('label', { text: f.label + (f.name === FOUND_NAME ? ' *' : '') }),
+      h('input', { type: 'text', class: 'rv-client', 'data-name': f.name, maxlength: 200, value: f.value, oninput: reviewRefresh }),
+      h('div', { class: 'hint', text: f.found ? 'Found in the Excel.' + (f.flag === 'TEXT_DATE' ? ' It was typed as text: please check.' : '') : 'Not found: type it if you have it.' }))));
+    setStatus('rvStatus', ''); reviewRefresh();
+    ['screen-upload', 'screen-p1', 'screen-p2', 'screen-p3'].forEach((s) => $(s).classList.add('hidden'));
+    $('screen-review').classList.remove('hidden');
+    [0, 1, 2, 3].forEach((i) => $('st' + i).classList.toggle('on', i === 0));
+  }
+  $('rvContinue').addEventListener('click', async () => {
+    $('rvContinue').disabled = true; setStatus('rvStatus', 'Writing the converted sheet and checking it…', 'hint');
+    try {
+      const r = await (await api('convert/' + cid + '/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(reviewPayload()) })).json();
+      sessionStorage.removeItem('css_conversion'); cid = null; rv = null;
+      draftId = r.draft_id; draft = r.draft; issues = r.issues; sessionStorage.setItem('css_draft', draftId);
+      renderP1(); step(1);
+    } catch (e) { setStatus('rvStatus', e.message, 'error'); reviewRefresh(); }
+  });
+  $('rvRestart').addEventListener('click', async () => {
+    if (cid) { try { await api('convert/' + cid, { method: 'DELETE' }); } catch (e) {} }
+    sessionStorage.removeItem('css_conversion'); cid = null; rv = null; $('xlsx').value = ''; step(0);
+  });
   async function refresh() { try { await save(); renderP1(); } catch (e) { setStatus('uploadStatus', e.message, 'error'); } }
   async function moveEntry(id, delta) {
     const body = collect(); const i = body.entries.findIndex((e) => e.id === id);
@@ -349,6 +496,7 @@
     try {
       const fd = new FormData(); fd.append('file', f);
       const r = await (await api('upload-excel/', { method: 'POST', body: fd })).json();
+      if (r.needs_review) { setStatus('uploadStatus', ''); renderReview(r); return; }       // not our sheet: AI converted it
       draftId = r.draft_id; draft = r.draft; issues = r.issues; sessionStorage.setItem('css_draft', draftId);
       setStatus('uploadStatus', ''); renderP1(); step(1);
     } catch (e) { setStatus('uploadStatus', e.message, 'error'); } finally { $('btnUpload').disabled = false; }
@@ -409,7 +557,9 @@
   $('btnEdit').addEventListener('click', () => { $('p3Frame').replaceChildren(); step(2); });
 
   // resume after a refresh
-  const saved = sessionStorage.getItem('css_draft');
+  const savedConversion = sessionStorage.getItem('css_conversion');
+  if (savedConversion) api('convert/' + savedConversion).then((r) => r.json()).then(renderReview).catch(() => sessionStorage.removeItem('css_conversion'));
+  const saved = savedConversion ? null : sessionStorage.getItem('css_draft');
   if (saved) api('draft/' + saved).then((r) => r.json()).then((r) => {
     draftId = r.draft_id; draft = r.draft; issues = r.issues; renderP1(); step(1);
   }).catch(() => sessionStorage.removeItem('css_draft'));

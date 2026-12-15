@@ -1,0 +1,75 @@
+{
+  "_comment": "Editable settings for the Excel converter (docs/EXCEL_CONVERTER_PLAN.md). Not the mapping of our own sheet: that is annexure_map.json.",
+  "version": 1,
+
+  "row_labels": {
+    "_comment": "Copy of column C of the Overall Scoping Matrix (shown to the AI so it knows what each row means). A test checks it against the template.",
+    "D4": "Core Routers", "D5": "Managed Switches (L2/L3)", "D6": "Firewalls (NGFW / UTM)",
+    "D7": "Internal Web Applications", "D8": "Internal IP Range (CIDR)", "D9": "Windows Servers",
+    "D10": "Linux / Unix Servers", "D11": "Database Servers", "D12": "Active Directory Domain Controllers",
+    "D13": "Endpoints / Desktops", "D14": "VoIP / OT / SCADA Devices", "D15": "Printers / IoT Devices",
+    "D17": "External IP Addresses / Ranges", "D18": "Internet-Facing Web Applications", "D19": "Public APIs",
+    "D20": "External DNS / Mail Servers", "D21": "CDN / WAF-Protected Assets",
+    "D22": "VPN Gateways / Remote Access Portals",
+    "D24": "Cloud Provider (AWS / Azure / GCP / Oracle)", "D25": "Virtual Machines / EC2 / Compute Instances",
+    "D26": "Object Storage (S3 / Blob / GCS)", "D27": "Cloud Databases (RDS / CosmosDB / Cloud SQL)",
+    "D28": "IAM Roles / Policies / Service Accounts", "D29": "Container Workloads (EKS / AKS / GKE)",
+    "D30": "Serverless Functions (Lambda / Azure Functions)", "D31": "Cloud Network (VPC / VNet / Subnets)",
+    "D32": "API Gateways", "D33": "Cloud Security Groups / NACLs",
+    "D35": "AD Domains", "D36": "Domain Controllers", "D37": "Organizational Units (OUs)",
+    "D38": "Group Policy Objects (GPOs)", "D39": "Privileged Accounts (DA / EA / SA)",
+    "D40": "Azure AD / Entra ID Tenants", "D41": "MFA / Conditional Access Policies",
+    "D43": "Number of VLANs", "D44": "Segmentation Zones (DMZ / Prod / Dev)", "D45": "Inter-VLAN Routing Rules",
+    "D46": "Firewall ACL Rule Sets", "D47": "East-West Traffic Paths",
+    "D49": "SaaS App Name & URL", "D50": "Number of User Roles / Permission Levels",
+    "D51": "SSO / SAML / OAuth Integration", "D52": "API Integrations", "D53": "Data Classification (PII / Financial)",
+    "D55": "Application Name & URL", "D56": "Number of Modules / Sub-modules",
+    "D57": "Number of Privilege Levels / Roles", "D58": "Authentication Mechanism",
+    "D59": "Mobile Companion App (Y/N)", "D60": "Third-Party Integrations / APIs",
+    "D62": "Android Application", "D63": "iOS Application", "D64": "Number of API Endpoints",
+    "D65": "Data Stored Locally (Y/N)", "D67": "Repository / Application Name", "D68": "Language / Framework",
+    "D69": "Lines of Code (approx.)", "D70": "Number of Modules"
+  },
+
+  "row_hints": {
+    "_comment": "Words that identify one of OUR rows in a client's label. Used ONLY to catch a swapped label (Windows <-> Linux). A row with no hints is never flagged; a label that matches none is never flagged. Regular expressions, case-insensitive.",
+    "D4":  ["\\brouters?\\b"],
+    "D5":  ["\\bswitch(es)?\\b"],
+    "D6":  ["\\bfirewalls?\\b", "\\bngfw\\b", "\\butm\\b"],
+    "D9":  ["\\bwin(dows)?\\b"],
+    "D10": ["\\blinux\\b", "\\bunix\\b", "\\brhel\\b", "\\bsuse\\b", "\\bubuntu\\b", "\\bcentos\\b"],
+    "D11": ["\\bdatabase servers?\\b", "\\bdb servers?\\b", "\\bsql servers?\\b"],
+    "D12": ["domain controller", "\\bdcs?\\b"],
+    "D13": ["endpoint", "desktop", "laptop", "workstation"],
+    "D17": ["external ip", "public ip"],
+    "D25": ["\\bec2\\b", "virtual machines?\\b"],
+    "D26": ["\\bs3\\b", "storage (accounts?|buckets?)"],
+    "D27": ["\\brds\\b", "managed databases?"],
+    "D55": ["\\bweb\\b"],
+    "D62": ["\\bandroid\\b"],
+    "D63": ["\\bios\\b", "\\biphone\\b"]
+  },
+
+  "ai": {
+    "_comment": "Prices are estimates in US dollars per million tokens; check them before relying on the cost shown.",
+    "default_model": "gpt-4.1",
+    "temperature": 0,
+    "timeout_seconds": 90,
+    "max_output_tokens": 6000,
+    "max_calls_per_file": 1,
+    "price_per_million_tokens": {"input": 2.0, "output": 8.0}
+  },
+
+  "summary": {
+    "_comment": "How much of the client's file the AI is shown. Bigger sheets are summarised by code (distinct values and counts).",
+    "max_total_chars": 120000,
+    "max_sheets_in_detail": 25,
+    "small_sheet_max_cells": 400,
+    "cell_text_chars": 200,
+    "table_head_rows": 40,
+    "table_tail_rows": 5,
+    "top_values_per_column": 60,
+    "top_values_when_many": 20,
+    "many_distinct_threshold": 200
+  }
+}

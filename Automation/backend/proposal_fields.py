@@ -172,6 +172,102 @@ def apply_count_and_frequency(
     return outcome
 
 
+WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+TEXT_WIDTH_EMU = int(15.9 * 360000)        # A4 with 2.54 cm margins
+BIG_PICTURE_MIN_HEIGHT_EMU = 4 * 360000    # smaller floating pictures are icons placed beside text: left alone
+MAX_SPACER_PARAGRAPHS = 3
+
+
+def _wp(tag: str) -> str:
+    return f"{{{WP_NS}}}{tag}"
+
+
+def _is_blank_paragraph(p) -> bool:
+    if p.tag != qn("w:p"):
+        return False
+    if "".join(t.text or "" for t in p.iter(qn("w:t"))).strip():
+        return False
+    return not any(True for _ in p.iter(qn("w:drawing"), qn("w:pict"), qn("w:br"), qn("w:sectPr"),
+                                          qn("w:bookmarkStart"), qn("w:fldChar"), qn("w:instrText")))
+
+
+def _floating_picture(p):
+    """The one big floating picture of a text-free paragraph, else None."""
+    if p.tag != qn("w:p") or "".join(t.text or "" for t in p.iter(qn("w:t"))).strip():
+        return None
+    anchors = list(p.iter(_wp("anchor")))
+    if len(anchors) != 1 or any(True for _ in p.iter(qn("w:pict"))):
+        return None
+    a = anchors[0]
+    extent = a.find(_wp("extent"))
+    if a.find(_wp("wrapNone")) is None or extent is None or int(extent.get("cy")) < BIG_PICTURE_MIN_HEIGHT_EMU:
+        return None
+    return a
+
+
+def make_pictures_inline(elements: list) -> int:
+    """Turn the big floating methodology pictures of an annexure into inline pictures (own centred paragraph).
+
+    The template floats them over blank paragraphs that only reserve room. When the text above grows (a longer
+    Count line, an "In scope" line, edited wording) a floating picture slides off the page and is cut. An inline
+    picture is never cut: Word moves it to the next page when it does not fit. A picture wider than the text
+    column is scaled down in proportion. Returns how many pictures were converted."""
+    done, i = 0, 0
+    while i < len(elements):
+        a = _floating_picture(elements[i])
+        if a is None:
+            i += 1
+            continue
+        p = elements[i]
+        extent = a.find(_wp("extent"))
+        cx, cy = int(extent.get("cx")), int(extent.get("cy"))
+        if cx > TEXT_WIDTH_EMU:
+            cy, cx = round(cy * TEXT_WIDTH_EMU / cx), TEXT_WIDTH_EMU
+        inline = OxmlElement("wp:inline")
+        for k in ("distT", "distB", "distL", "distR"):
+            inline.set(k, "0")
+        ext = OxmlElement("wp:extent")
+        ext.set("cx", str(cx))
+        ext.set("cy", str(cy))
+        inline.append(ext)
+        eff = OxmlElement("wp:effectExtent")
+        for k in ("l", "t", "r", "b"):
+            eff.set(k, "0")
+        inline.append(eff)
+        for tag in ("docPr", "cNvGraphicFramePr"):
+            node = a.find(_wp(tag))
+            if node is not None:
+                inline.append(node)
+        graphic = a.find(f"{{{A_NS}}}graphic")
+        inline.append(graphic)
+        for xfrm_ext in graphic.iter(f"{{{A_NS}}}ext"):            # the picture's own size inside the frame
+            if xfrm_ext.get("cx") is not None:
+                xfrm_ext.set("cx", str(cx))
+                xfrm_ext.set("cy", str(cy))
+        a.getparent().replace(a, inline)
+        ppr = p.find(qn("w:pPr"))
+        if ppr is None:
+            ppr = OxmlElement("w:pPr")
+            p.insert(0, ppr)
+        for old in ppr.findall(qn("w:tabs")) + ppr.findall(qn("w:jc")) + ppr.findall(qn("w:spacing")):
+            ppr.remove(old)
+        sp = OxmlElement("w:spacing")
+        sp.set(qn("w:before"), "120")
+        sp.set(qn("w:after"), "240")
+        ppr.append(sp)
+        jc = OxmlElement("w:jc")
+        jc.set(qn("w:val"), "center")
+        ppr.append(jc)
+        removed = 0
+        while i + 1 < len(elements) and removed < MAX_SPACER_PARAGRAPHS and _is_blank_paragraph(elements[i + 1]):
+            elements.pop(i + 1)                                   # the blank lines that reserved room
+            removed += 1
+        done += 1
+        i += 1
+    return done
+
+
 def in_scope_line_text(rows: Iterable[dict]) -> str:
     """Rows of the scoping matrix with a number above 0 -> '17 Core Routers, 25 Managed Switches (L2/L3)'.
 

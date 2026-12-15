@@ -1677,6 +1677,7 @@ def apply_annexure_order(
             proposal_fields.apply_count_and_frequency(
                 cloned, count_text=d.get("count_text"), frequency=d.get("frequency"),
                 in_scope_text=d.get("in_scope_text"))
+        proposal_fields.make_pictures_inline(cloned)      # methodology pictures must never be cut by a page edge
         proposal_fields.renumber_cross_references(cloned, number_map)
         _insert_elements_before_sectpr(body, cloned)
 

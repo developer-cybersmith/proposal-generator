@@ -538,6 +538,7 @@
     $('p3Summary').className = problems.length ? 'error' : 'success';
     $('p3Summary').textContent = r.layout_checked
       ? 'Built: ' + r.pages + ' pages, layout checked with ' + (r.engine === 'word' ? 'Microsoft Word' : 'LibreOffice') + (problems.length ? '.' : ', no blank pages.')
+      : r.pdf_url ? 'Built. The preview below is the real PDF. The automatic page check could not run on this server (' + r.note + '), so please scroll through every page.'
       : 'Built. The page layout could not be checked on this server (' + r.note + ').';
     $('p3Warn').classList.toggle('hidden', problems.length === 0);
     $('p3Warn').replaceChildren(h('strong', { text: 'Please review before sending:' }), h('ul', {}, problems.map((m) => h('li', { text: m }))));

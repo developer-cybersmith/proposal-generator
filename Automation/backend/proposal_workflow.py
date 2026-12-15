@@ -608,7 +608,7 @@ def create_router(gen, convert_mapper=None):
         draft = _ready_draft(draft_id, edits_json)
         built = await gen.build_from_plan(draft, resolve_plan(draft), ai_inputs, client_logo, store, draft_id)
         check, report = built["check"], built["report"]
-        pdf_ready = bool(check.verified and check.pdf_path)
+        pdf_ready = bool(check.preview_ready)       # the PDF is shown and downloadable even if only the checks failed
         stem = _download_name(draft["client"].get("name", ""), "docx")[:-5]
         return JSONResponse({
             "ok": True,

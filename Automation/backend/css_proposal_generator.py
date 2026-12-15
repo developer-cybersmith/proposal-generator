@@ -2845,7 +2845,7 @@ async def build_from_plan(draft, plan, ai_inputs_fn, client_logo, store, draft_i
         if store is not None:
             store.update(draft_id, draft)                        # keeps the AI texts for a cheap rebuild
             store.attach(draft_id, ".docx", final_path)
-            if check.verified and check.pdf_path:
+            if check.preview_ready:
                 store.attach(draft_id, ".pdf", check.pdf_path)   # the PDF proof / final preview
         return {"final_path": final_path, "out_name": out_name, "check": check, "report": report, "headers": headers}
     except HTTPException:

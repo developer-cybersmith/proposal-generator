@@ -313,10 +313,16 @@ class PdfCheck:
     headings: dict[str, int] = field(default_factory=dict)
     note: str = ""
     font: str = ""            # LibreOffice only: how the Corbel text was drawn
+    analyzed: bool = True     # False: the PDF was made but the page analysis (PyMuPDF) could not run
+
+    @property
+    def preview_ready(self) -> bool:
+        """A PDF exists, so the page can show it and offer the download, even if the analysis failed."""
+        return self.engine is not None and self.pdf_path is not None
 
     @property
     def verified(self) -> bool:
-        return self.engine is not None and self.pdf_path is not None
+        return self.preview_ready and self.analyzed
 
     def header_value(self) -> str:
         if not self.verified:
@@ -342,9 +348,13 @@ def check_document(docx_path: str | Path, annexure_count: int, *, pdf_path: str 
         return PdfCheck(engine=None, note="no PDF engine installed")
     try:
         pdf = render_pdf(docx_path, pdf_path, engine=engine, timeout=timeout)
-        analysis = analyze_pdf(pdf)
-    except Exception as exc:  # RenderError, PyMuPDF errors, ...
+    except Exception as exc:  # RenderError: no PDF was made
         return PdfCheck(engine=None, note=f"render failed: {exc}"[:200])
+    try:
+        analysis = analyze_pdf(pdf)
+    except Exception as exc:  # PyMuPDF missing or broken: the PDF itself is fine, only the checks are lost
+        return PdfCheck(engine=engine, pdf_path=Path(pdf), analyzed=False, font=_font_note(engine),
+                        note=f"page analysis unavailable: {exc}"[:200])
     return PdfCheck(engine=engine, pdf_path=pdf, page_count=analysis.page_count,
                     blank_pages=analysis.blank_pages, font=_font_note(engine),
                     headings=measure_heading_pages(analysis, annexure_count))
